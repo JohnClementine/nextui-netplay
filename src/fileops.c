@@ -420,6 +420,8 @@ NetplayState FileOps_verifyState(const char* version, const char* commit, FileLi
     return NETPLAY_STATE_UNKNOWN;
 }
 
+#define MAX_VERSION_DIRS 64
+
 // Helper to parse version directory name
 // Format: "{version}-{commit}-{platform}" e.g., "NextUI-20260130-0-7d98d7f-tg5040"
 // Returns true if parsing succeeded
@@ -488,7 +490,6 @@ bool FileOps_findCompatibleVersion(FileList* files, char* version_out, int versi
     if (!dir) return false;
 
     // First pass: collect all matching version directories
-    #define MAX_VERSION_DIRS 64
     char* version_dirs[MAX_VERSION_DIRS];
     int dir_count = 0;
 
@@ -573,4 +574,107 @@ bool FileOps_findCompatibleVersion(FileList* files, char* version_out, int versi
     }
 
     return found;
+}
+
+bool FileOps_findNewestVersion(char* version_out, int version_size, char* commit_out, int commit_size) {
+    if (!version_out || !commit_out) return false;
+
+    version_out[0] = '\0';
+    commit_out[0] = '\0';
+
+    char bin_dir[600];
+    snprintf(bin_dir, sizeof(bin_dir), "%s/bin", pak_path);
+
+    DIR* dir = opendir(bin_dir);
+    if (!dir) return false;
+
+    char* version_dirs[MAX_VERSION_DIRS];
+    int dir_count = 0;
+
+    struct dirent* entry;
+    while ((entry = readdir(dir)) != NULL && dir_count < MAX_VERSION_DIRS) {
+        if (entry->d_name[0] == '.') continue;
+
+        char ver[64], commit[32];
+        if (!parse_version_dir(entry->d_name, platform, ver, sizeof(ver), commit, sizeof(commit))) {
+            continue;
+        }
+
+        version_dirs[dir_count] = strdup(entry->d_name);
+        if (version_dirs[dir_count]) {
+            dir_count++;
+        }
+    }
+    closedir(dir);
+
+    if (dir_count == 0) return false;
+
+    qsort(version_dirs, dir_count, sizeof(char*), compare_version_dirs_desc);
+
+    char ver[64], commit[32];
+    bool found = parse_version_dir(version_dirs[0], platform, ver, sizeof(ver), commit, sizeof(commit));
+
+    if (found) {
+        strncpy(version_out, ver, version_size - 1);
+        version_out[version_size - 1] = '\0';
+        strncpy(commit_out, commit, commit_size - 1);
+        commit_out[commit_size - 1] = '\0';
+    }
+
+    for (int i = 0; i < dir_count; i++) {
+        free(version_dirs[i]);
+    }
+
+    return found;
+}
+
+bool FileOps_generateVersionSupport(const char* sys_version, const char* sys_commit,
+                                    const char* src_version, const char* src_commit,
+                                    FileList* files) {
+    if (!sys_version || !sys_commit || !src_version || !src_commit || !files) return false;
+
+    char cmd[1024];
+
+    char new_dir[600];
+    snprintf(new_dir, sizeof(new_dir), "%s/bin/%s-%s-%s", pak_path, sys_version, sys_commit, platform);
+
+    char orig_dir[600];
+    char patch_dir[600];
+    snprintf(orig_dir, sizeof(orig_dir), "%s/original", new_dir);
+    snprintf(patch_dir, sizeof(patch_dir), "%s/patched", new_dir);
+
+    mkdir(new_dir, 0755);
+    mkdir(orig_dir, 0755);
+    mkdir(patch_dir, 0755);
+
+    // Save current system files as originals for this version
+    for (int i = 0; i < files->count; i++) {
+        const char* basename = get_basename(files->files[i]);
+        char src[600], dst[600];
+        snprintf(src, sizeof(src), "%s/%s", system_dir, files->files[i]);
+        snprintf(dst, sizeof(dst), "%s/%s", orig_dir, basename);
+        if (access(src, F_OK) != 0) continue;
+        snprintf(cmd, sizeof(cmd), "cp -f \"%s\" \"%s\"", src, dst);
+        system(cmd);
+    }
+
+    // Copy patched files from source version
+    char src_patch_dir[600];
+    snprintf(src_patch_dir, sizeof(src_patch_dir), "%s/bin/%s-%s-%s/patched",
+             pak_path, src_version, src_commit, platform);
+
+    if (access(src_patch_dir, F_OK) != 0) return false;
+
+    for (int i = 0; i < files->count; i++) {
+        const char* basename = get_basename(files->files[i]);
+        char src[600], dst[600];
+        snprintf(src, sizeof(src), "%s/%s", src_patch_dir, basename);
+        snprintf(dst, sizeof(dst), "%s/%s", patch_dir, basename);
+        if (access(src, F_OK) != 0) continue;
+        snprintf(cmd, sizeof(cmd), "cp -f \"%s\" \"%s\"", src, dst);
+        system(cmd);
+    }
+
+    sync();
+    return true;
 }

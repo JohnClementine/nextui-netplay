@@ -47,11 +47,12 @@ static FileList* file_list = NULL;
 static NetplayState current_state = NETPLAY_STATE_DISABLED;
 static bool version_supported = false;
 
-// Compatible version info (when using backward compatibility)
+// Compatible version info (when using backward or forward compatibility)
 // Made non-static so UI can access them
 char compatible_version[64] = "";
 char compatible_commit[32] = "";
 bool using_compatible_version = false;
+bool using_forward_compat = false;
 
 // Error message buffer
 static char error_message[256] = "";
@@ -96,6 +97,7 @@ static void get_platform(void) {
 // Refresh current state by verifying file hashes
 static void refresh_state(void) {
     using_compatible_version = false;
+    using_forward_compat = false;
     compatible_version[0] = '\0';
     compatible_commit[0] = '\0';
 
@@ -141,9 +143,27 @@ static void refresh_state(void) {
             using_compatible_version = true;
             current_state = NETPLAY_STATE_DISABLED;  // Original files match, so not patched
         } else {
-            // No compatible version found
-            version_supported = false;
-            current_state = NETPLAY_STATE_DISABLED;
+            // No backward-compatible version found.
+            // Check if the system is newer than all supported versions (forward compat case).
+            char newest_ver[64], newest_commit[32];
+            if (FileOps_findNewestVersion(newest_ver, sizeof(newest_ver),
+                                          newest_commit, sizeof(newest_commit)) &&
+                strcmp(system_version, newest_ver) > 0) {
+                // System is newer than the newest supported version.
+                // Attempt forward compat: apply the newest available patches.
+                version_supported = true;
+                using_compatible_version = true;
+                using_forward_compat = true;
+                strncpy(compatible_version, newest_ver, sizeof(compatible_version) - 1);
+                compatible_version[sizeof(compatible_version) - 1] = '\0';
+                strncpy(compatible_commit, newest_commit, sizeof(compatible_commit) - 1);
+                compatible_commit[sizeof(compatible_commit) - 1] = '\0';
+                current_state = NETPLAY_STATE_DISABLED;
+            } else {
+                // No compatible version found at all
+                version_supported = false;
+                current_state = NETPLAY_STATE_DISABLED;
+            }
         }
     }
 }
@@ -157,9 +177,26 @@ static void do_enable_netplay(void) {
         return;
     }
 
-    // Determine which version to use for patching
-    const char* use_version = using_compatible_version ? compatible_version : system_version;
-    const char* use_commit = using_compatible_version ? compatible_commit : system_commit;
+    const char* use_version;
+    const char* use_commit;
+
+    if (using_forward_compat) {
+        // Create support dir for the current system version:
+        // saves current files as originals and copies patches from the newest supported version.
+        // This ensures disable can restore the correct originals later.
+        if (!FileOps_generateVersionSupport(system_version, system_commit,
+                                            compatible_version, compatible_commit, file_list)) {
+            strncpy(error_message, "Failed to prepare patches for this NextUI version.",
+                    sizeof(error_message) - 1);
+            app_state = STATE_ERROR;
+            return;
+        }
+        use_version = system_version;
+        use_commit = system_commit;
+    } else {
+        use_version = using_compatible_version ? compatible_version : system_version;
+        use_commit = using_compatible_version ? compatible_commit : system_commit;
+    }
 
     // Apply patched files
     if (!FileOps_applyPatched(use_version, use_commit, file_list)) {

@@ -65,8 +65,10 @@ const char* UI_getMenuLabel(MenuItem item, NetplayState state) {
         case MENU_TOGGLE:
             if (state == NETPLAY_STATE_ENABLED) {
                 return "Disable Netplay";
+            } else if (using_forward_compat && strlen(compatible_version) > 0) {
+                snprintf(toggle_label, sizeof(toggle_label), "Enable Netplay (Experimental)");
+                return toggle_label;
             } else if (using_compatible_version && strlen(compatible_version) > 0) {
-                // Show which version's patches will be used
                 snprintf(toggle_label, sizeof(toggle_label), "Enable Netplay (Compatibility)");
                 return toggle_label;
             } else {
@@ -148,30 +150,43 @@ void UI_renderMenu(SDL_Surface* screen, int show_setting, int selected,
     int msg_y = menu_y + MENU_ITEM_COUNT * item_h + SCALE1(12);
 
     if (!version_supported && state != NETPLAY_STATE_ENABLED) {
-        // Version not supported at all
-        SDL_Color warn_color = {255, 180, 100, 255};  // Orange/warning color
+        // Version not supported and no forward-compat fallback available
+        SDL_Color warn_color = {255, 180, 100, 255};
         SDL_Surface* warn1 = TTF_RenderUTF8_Blended(font.small, "Your NextUI version is not supported.", warn_color);
         if (warn1) {
             SDL_BlitSurface(warn1, NULL, screen, &(SDL_Rect){SCALE1(PADDING + BUTTON_PADDING), msg_y, 0, 0});
             SDL_FreeSurface(warn1);
         }
-        SDL_Surface* warn2 = TTF_RenderUTF8_Blended(font.small, "Please update to the latest version.", warn_color);
+        SDL_Surface* warn2 = TTF_RenderUTF8_Blended(font.small, "Please update the Netplay pak.", warn_color);
         if (warn2) {
             SDL_BlitSurface(warn2, NULL, screen, &(SDL_Rect){SCALE1(PADDING + BUTTON_PADDING), msg_y + SCALE1(16), 0, 0});
             SDL_FreeSurface(warn2);
+        }
+    } else if (using_forward_compat && strlen(compatible_version) > 0 && state == NETPLAY_STATE_DISABLED) {
+        // System is newer than all supported versions — experimental forward compat
+        SDL_Color warn_color = {255, 200, 80, 255};  // Yellow/warning color
+        SDL_Surface* msg1 = TTF_RenderUTF8_Blended(font.small, "NextUI version newer than supported.", warn_color);
+        if (msg1) {
+            SDL_BlitSurface(msg1, NULL, screen, &(SDL_Rect){SCALE1(PADDING + BUTTON_PADDING), msg_y, 0, 0});
+            SDL_FreeSurface(msg1);
+        }
+        char compat_msg[128];
+        snprintf(compat_msg, sizeof(compat_msg), "Applying patches from %s (experimental).", compatible_version);
+        SDL_Surface* msg2 = TTF_RenderUTF8_Blended(font.small, compat_msg, warn_color);
+        if (msg2) {
+            SDL_BlitSurface(msg2, NULL, screen, &(SDL_Rect){SCALE1(PADDING + BUTTON_PADDING), msg_y + SCALE1(16), 0, 0});
+            SDL_FreeSurface(msg2);
         }
     } else if (using_compatible_version && strlen(compatible_version) > 0 && state == NETPLAY_STATE_DISABLED) {
         // Using backward-compatible patches
         SDL_Color info_color = {100, 200, 255, 255};  // Light blue/info color
 
-        // Explanation line
         SDL_Surface* info1 = TTF_RenderUTF8_Blended(font.small, "No patches for current NextUI version.", info_color);
         if (info1) {
             SDL_BlitSurface(info1, NULL, screen, &(SDL_Rect){SCALE1(PADDING + BUTTON_PADDING), msg_y, 0, 0});
             SDL_FreeSurface(info1);
         }
 
-        // Compatible version info with commit
         char compat_msg[128];
         snprintf(compat_msg, sizeof(compat_msg), "Using patches from %s (%s)", compatible_version, compatible_commit);
         SDL_Surface* info2 = TTF_RenderUTF8_Blended(font.small, compat_msg, info_color);

@@ -74,4 +74,16 @@ bool FileOps_findCompatibleVersion(FileList* files, char* version_out, int versi
 // Get system directory path
 const char* FileOps_getSystemDir(void);
 
+// Find the newest available version in bin/ without requiring file matching.
+// Returns true if any supported version exists.
+bool FileOps_findNewestVersion(char* version_out, int version_size, char* commit_out, int commit_size);
+
+// Generate version support for the current system version by:
+//   1. Saving current system files as originals (so disable can restore them)
+//   2. Copying patched files from source_version (forward compat)
+// Returns true on success.
+bool FileOps_generateVersionSupport(const char* sys_version, const char* sys_commit,
+                                    const char* src_version, const char* src_commit,
+                                    FileList* files);
+
 #endif

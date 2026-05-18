@@ -20,6 +20,7 @@ typedef enum {
 extern char compatible_version[64];
 extern char compatible_commit[32];
 extern bool using_compatible_version;
+extern bool using_forward_compat;
 
 // Initialize UI
 void UI_init(void);
